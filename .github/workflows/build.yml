@@ -74,7 +74,8 @@ jobs:
       - name: Download libmpv dev package
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/download" -OutFile mpv-dev.7z -MaximumRedirection 5
+          curl.exe -L --fail -o mpv-dev.7z "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/download"
+          Get-Item mpv-dev.7z | Select-Object Name, Length
           & "C:\Program Files\7-Zip\7z.exe" x mpv-dev.7z -ompv-dev -y
           echo "MPV_DEV_DIR=$pwd\mpv-dev" >> $env:GITHUB_ENV
 
