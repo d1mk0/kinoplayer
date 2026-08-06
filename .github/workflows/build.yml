@@ -97,18 +97,36 @@ jobs:
       # (описание экспортов) и .dll. Стандартный способ подружить это с MSVC-линкером —
       # сгенерировать mpv.lib из .def через lib.exe (входит в набор MSVC, уже в PATH
       # благодаря шагу "Set up MSVC environment" выше).
-      - name: Generate MSVC import lib from .def
+      - name: Generate MSVC import lib
         shell: pwsh
         run: |
-          $defFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.def" | Select-Object -First 1
-          if (-not $defFile) { throw "не нашёл .def файл в mpv-dev пакете" }
-          $dllFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.dll" | Select-Object -First 1
-          if (-not $dllFile) { throw "не нашёл .dll файл в mpv-dev пакете" }
-          Write-Host "def: $($defFile.FullName)"
-          Write-Host "dll: $($dllFile.FullName)"
-          & lib.exe /def:"$($defFile.FullName)" /name:"$($dllFile.Name)" /out:"mpv-dev\mpv.lib" /MACHINE:X64
           Write-Host "Содержимое mpv-dev:"
-          Get-ChildItem -Path mpv-dev -Recurse | Select-Object FullName
+          Get-ChildItem -Path mpv-dev -Recurse | Select-Object FullName, Length
+
+          $libFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.lib" | Select-Object -First 1
+          if ($libFile) {
+            Write-Host "Готовый .lib уже есть: $($libFile.FullName) — используем как есть"
+            Copy-Item $libFile.FullName "mpv-dev\mpv.lib" -Force
+          } else {
+            $defFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.def" | Select-Object -First 1
+            $dllFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.dll" | Select-Object -First 1
+            if (-not $dllFile) { throw "не нашёл ни .lib, ни .dll в mpv-dev пакете" }
+            if ($defFile) {
+              Write-Host "def: $($defFile.FullName)"
+              Write-Host "dll: $($dllFile.FullName)"
+              & lib.exe /def:"$($defFile.FullName)" /name:"$($dllFile.Name)" /out:"mpv-dev\mpv.lib" /MACHINE:X64
+            } else {
+              # .def тоже нет — генерируем список экспортов из самой dll через dumpbin
+              Write-Host "нет .def, генерирую его из dumpbin /exports по $($dllFile.FullName)"
+              $exports = & dumpbin /exports "$($dllFile.FullName)" | Select-String '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)'
+              $defLines = @("LIBRARY $($dllFile.BaseName)", "EXPORTS")
+              foreach ($m in $exports) { $defLines += $m.Matches[0].Groups[1].Value }
+              $genDef = "mpv-dev\generated.def"
+              $defLines | Set-Content -Path $genDef -Encoding ascii
+              & lib.exe /def:"$genDef" /name:"$($dllFile.Name)" /out:"mpv-dev\mpv.lib" /MACHINE:X64
+            }
+          }
+          Get-Item "mpv-dev\mpv.lib"
 
       - name: Configure
         shell: pwsh
@@ -171,3 +189,4 @@ jobs:
             dist/kinoplayer-ubuntu-x86_64
             dist/kinoplayer-arch-x86_64
             dist/kinoplayer-windows-x86_64.zip
+
