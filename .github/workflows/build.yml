@@ -74,7 +74,15 @@ jobs:
       - name: Download libmpv dev package
         shell: pwsh
         run: |
-          curl.exe -L --fail -o mpv-dev.7z "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/download"
+          # SourceForge периодически возвращает 404/HTML на "красивые" ссылки без явного
+          # имени файла — вместо гадания спрашиваем RSS папки libmpv, какой файл сейчас
+          # актуальный (x86_64 dev-архив), и качаем именно его, с browser-like User-Agent.
+          $rss = [xml](Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/rss?path=/libmpv" -UseBasicParsing).Content
+          $item = $rss.rss.channel.item | Where-Object { $_.title -match 'dev-x86_64' } | Select-Object -First 1
+          if (-not $item) { throw "не нашёл dev-x86_64 архив в RSS mpv-player-windows/libmpv" }
+          $url = $item.link
+          Write-Host "Скачиваю: $url"
+          curl.exe -L -A "Mozilla/5.0" --fail -o mpv-dev.7z "$url"
           Get-Item mpv-dev.7z | Select-Object Name, Length
           & "C:\Program Files\7-Zip\7z.exe" x mpv-dev.7z -ompv-dev -y
           echo "MPV_DEV_DIR=$pwd\mpv-dev" >> $env:GITHUB_ENV
