@@ -76,7 +76,9 @@ jobs:
         run: |
           # SourceForge периодически возвращает 404/HTML на "красивые" ссылки без явного
           # имени файла — вместо гадания спрашиваем RSS папки libmpv, какой файл сейчас
-          # актуальный, и качаем именно его, с browser-like User-Agent.
+          # актуальный, и качаем именно его. Саму ссылку .../files/.../download SourceForge
+          # иногда отдаёт с 403 автоматизированным клиентам — обходим через прямой CDN-путь
+          # downloads.sourceforge.net, который не требует прохождения страницы выбора зеркала.
           function Get-XmlText($node) {
             if ($null -eq $node) { return "" }
             if ($node -is [string]) { return $node }
@@ -87,12 +89,18 @@ jobs:
             [PSCustomObject]@{ Title = Get-XmlText $_.title; Link = Get-XmlText $_.link }
           }
           Write-Host "Записей в RSS: $($parsed.Count)"
-          $parsed | ForEach-Object { Write-Host " - $($_.Title)" }
-          $item = $parsed | Where-Object { $_.Title -match 'x86_64' -and $_.Title -notmatch 'aarch64|arm64|i686' } | Select-Object -First 1
-          if (-not $item) { throw "не нашёл подходящий x86_64 архив в RSS mpv-player-windows/libmpv (см. список записей выше)" }
-          $url = $item.Link
-          Write-Host "Скачиваю: $url"
-          curl.exe -L -A "Mozilla/5.0" --fail -o mpv-dev.7z "$url"
+
+          # предпочитаем обычный x86_64 (без -v3, требующего AVX2) для максимальной совместимости
+          $item = $parsed | Where-Object { $_.Title -match 'x86_64' -and $_.Title -notmatch 'aarch64|arm64|i686|v3' } | Select-Object -First 1
+          if (-not $item) {
+            $item = $parsed | Where-Object { $_.Title -match 'x86_64' -and $_.Title -notmatch 'aarch64|arm64|i686' } | Select-Object -First 1
+          }
+          if (-not $item) { throw "не нашёл подходящий x86_64 архив в RSS mpv-player-windows/libmpv" }
+
+          $fileName = ($item.Title -split '/')[-1]
+          $directUrl = "https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/$fileName"
+          Write-Host "Скачиваю: $directUrl"
+          curl.exe -L -A "Mozilla/5.0" --fail -o mpv-dev.7z "$directUrl"
           Get-Item mpv-dev.7z | Select-Object Name, Length
           & "C:\Program Files\7-Zip\7z.exe" x mpv-dev.7z -ompv-dev -y
           echo "MPV_DEV_DIR=$pwd\mpv-dev" >> $env:GITHUB_ENV
