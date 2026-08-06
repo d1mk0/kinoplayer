@@ -93,6 +93,23 @@ jobs:
           & "C:\Program Files\7-Zip\7z.exe" x mpv-dev.7z -ompv-dev -y
           echo "MPV_DEV_DIR=$pwd\mpv-dev" >> $env:GITHUB_ENV
 
+      # пакет собран clang/llvm-mingw'ом — mpv.lib (формат MSVC) там нет, только .def
+      # (описание экспортов) и .dll. Стандартный способ подружить это с MSVC-линкером —
+      # сгенерировать mpv.lib из .def через lib.exe (входит в набор MSVC, уже в PATH
+      # благодаря шагу "Set up MSVC environment" выше).
+      - name: Generate MSVC import lib from .def
+        shell: pwsh
+        run: |
+          $defFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.def" | Select-Object -First 1
+          if (-not $defFile) { throw "не нашёл .def файл в mpv-dev пакете" }
+          $dllFile = Get-ChildItem -Path mpv-dev -Recurse -Filter "*.dll" | Select-Object -First 1
+          if (-not $dllFile) { throw "не нашёл .dll файл в mpv-dev пакете" }
+          Write-Host "def: $($defFile.FullName)"
+          Write-Host "dll: $($dllFile.FullName)"
+          & lib.exe /def:"$($defFile.FullName)" /name:"$($dllFile.Name)" /out:"mpv-dev\mpv.lib" /MACHINE:X64
+          Write-Host "Содержимое mpv-dev:"
+          Get-ChildItem -Path mpv-dev -Recurse | Select-Object FullName
+
       - name: Configure
         shell: pwsh
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMPV_DEV_DIR="$env:MPV_DEV_DIR"
@@ -105,7 +122,7 @@ jobs:
         shell: pwsh
         run: |
           windeployqt --release build\kinoplayer.exe
-          Copy-Item "$env:MPV_DEV_DIR\*.dll" -Destination build -ErrorAction SilentlyContinue
+          Get-ChildItem -Path "$env:MPV_DEV_DIR" -Recurse -Filter "*.dll" | Copy-Item -Destination build
 
       - name: Package
         shell: pwsh
