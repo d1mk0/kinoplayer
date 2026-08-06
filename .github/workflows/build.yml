@@ -1,0 +1,139 @@
+name: Build binaries
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config \
+            qt6-base-dev libqt6opengl6-dev \
+            libmpv-dev
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinoplayer-ubuntu-x86_64
+          path: build/kinoplayer
+
+  build-arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm git cmake pkgconf qt6-base mpv
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinoplayer-arch-x86_64
+          path: build/kinoplayer
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.*'
+          arch: win64_msvc2019_64
+
+      # у libmpv нет vcpkg/pkg-config пакета под Windows — берём готовый dev-архив
+      # (заголовки + import lib + dll) с проекта mpv-player-windows на SourceForge.
+      # ссылка .../files/libmpv/download отдаёт САМЫЙ СВЕЖИЙ файл в папке libmpv —
+      # имя файла (дата/git-хэш) меняется, сама ссылка стабильна.
+      - name: Download libmpv dev package
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/download" -OutFile mpv-dev.7z -MaximumRedirection 5
+          & "C:\Program Files\7-Zip\7z.exe" x mpv-dev.7z -ompv-dev -y
+          echo "MPV_DEV_DIR=$pwd\mpv-dev" >> $env:GITHUB_ENV
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DMPV_DEV_DIR="$env:MPV_DEV_DIR"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Deploy Qt + copy mpv dll
+        shell: pwsh
+        run: |
+          windeployqt --release build\Release\kinoplayer.exe
+          Copy-Item "$env:MPV_DEV_DIR\*.dll" -Destination build\Release -ErrorAction SilentlyContinue
+
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path build\Release\* -DestinationPath kinoplayer-windows-x86_64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinoplayer-windows-x86_64
+          path: kinoplayer-windows-x86_64.zip
+
+  release:
+    needs: [ build-ubuntu, build-arch, build-windows ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download ubuntu artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kinoplayer-ubuntu-x86_64
+          path: dist/ubuntu
+
+      - name: Download arch artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kinoplayer-arch-x86_64
+          path: dist/arch
+
+      - name: Download windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kinoplayer-windows-x86_64
+          path: dist/windows
+
+      - name: Rename and make executable
+        run: |
+          mv dist/ubuntu/kinoplayer dist/kinoplayer-ubuntu-x86_64
+          mv dist/arch/kinoplayer dist/kinoplayer-arch-x86_64
+          mv dist/windows/kinoplayer-windows-x86_64.zip dist/kinoplayer-windows-x86_64.zip
+          chmod +x dist/kinoplayer-ubuntu-x86_64 dist/kinoplayer-arch-x86_64
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/kinoplayer-ubuntu-x86_64
+            dist/kinoplayer-arch-x86_64
+            dist/kinoplayer-windows-x86_64.zip
