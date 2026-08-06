@@ -77,13 +77,20 @@ jobs:
           # SourceForge периодически возвращает 404/HTML на "красивые" ссылки без явного
           # имени файла — вместо гадания спрашиваем RSS папки libmpv, какой файл сейчас
           # актуальный, и качаем именно его, с browser-like User-Agent.
+          function Get-XmlText($node) {
+            if ($null -eq $node) { return "" }
+            if ($node -is [string]) { return $node }
+            return $node.InnerText
+          }
           $rss = [xml](Invoke-WebRequest -Uri "https://sourceforge.net/projects/mpv-player-windows/rss?path=/libmpv" -UseBasicParsing).Content
-          $items = $rss.rss.channel.item
-          Write-Host "Записей в RSS: $($items.Count)"
-          $items | ForEach-Object { Write-Host " - $($_.title)" }
-          $item = $items | Where-Object { $_.title -match 'x86_64' -and $_.title -notmatch 'aarch64|arm64|i686' } | Select-Object -First 1
+          $parsed = $rss.rss.channel.item | ForEach-Object {
+            [PSCustomObject]@{ Title = Get-XmlText $_.title; Link = Get-XmlText $_.link }
+          }
+          Write-Host "Записей в RSS: $($parsed.Count)"
+          $parsed | ForEach-Object { Write-Host " - $($_.Title)" }
+          $item = $parsed | Where-Object { $_.Title -match 'x86_64' -and $_.Title -notmatch 'aarch64|arm64|i686' } | Select-Object -First 1
           if (-not $item) { throw "не нашёл подходящий x86_64 архив в RSS mpv-player-windows/libmpv (см. список записей выше)" }
-          $url = $item.link
+          $url = $item.Link
           Write-Host "Скачиваю: $url"
           curl.exe -L -A "Mozilla/5.0" --fail -o mpv-dev.7z "$url"
           Get-Item mpv-dev.7z | Select-Object Name, Length
